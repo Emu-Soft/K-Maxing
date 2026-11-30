@@ -17,6 +17,8 @@ jobs:
         run: lua5.1 tests/lockdown_sim.lua K-Maxing/Maxing_Core.lua
       - name: Steal banner never names you
         run: lua5.1 tests/self_name_sim.lua K-Maxing/Maxing_Core.lua
+      - name: Surnames in the steal banner
+        run: lua5.1 tests/surname_sim.lua K-Maxing/Maxing_Core.lua
       - name: Details! window simulation
         run: lua5.1 tests/details_sim.lua K-Maxing/Maxing_Core.lua
       - name: Timer colour at fight end

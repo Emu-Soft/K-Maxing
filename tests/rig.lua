@@ -22,7 +22,15 @@
 --                  name and GUID (the "always names me" report)
 --   guidNameIsSelf true: UnitNameFromGUID answers with the viewer's own name
 --   spaceRealm     true: names come as "Name Realm" (a space), the way
---                  Forever writes them, in messages and on the meter
+--                  Forever writes them, in messages and on the meter.
+--                  "Realm" is the server's name (GetNormalizedRealmName),
+--                  never a surname.
+--   surnames       { Name = "Surname" }: Forever's real names. UnitName gives
+--                  others' surnames as the second return (your own first
+--                  name alone), GetUnitName("player", true) "Name Surname",
+--                  message senders "Name Surname-Unknown", meter rows
+--                  "Name Surname", and the server's name is
+--                  "CAMWOWAU1Realm2PvP".
 --   details        a Details! window: { display = 1, sub = 1, segment = 1,
 --                  enabled = true, broken = false } (those are the defaults:
 --                  Damage Done on this fight, open). Its rows follow
@@ -144,6 +152,7 @@ function Rig.NewWorld(corePath, options)
 				for _, c in ipairs(world.clients) do
 					if not m.to or m.to == c.name then
 						local sender = m.from .. (opts.spaceRealm and " Realm" or "-Realm")
+						if opts.surnames then sender = m.from .. " " .. opts.surnames[m.from] .. "-Unknown" end
 						if opts.secretSender then sender = Rig.Secret(sender) end
 						Fire(c, "CHAT_MSG_ADDON", m.prefix, m.msg, m.channel, sender)
 					end
@@ -181,6 +190,14 @@ function Rig.NewWorld(corePath, options)
 			local short = plain:match("^Player%-(.+)$")
 			return IsSecret(guid) and Rig.Secret(short) or short
 		end
+		local surnames = opts.surnames
+		env.GetNormalizedRealmName = function() return surnames and "CAMWOWAU1Realm2PvP" or "Realm" end
+		env.GetUnitName = function(unit, withSecond)
+			local who, second = env.UnitName(unit)
+			if unit == "player" and surnames and withSecond then return who .. " " .. surnames[who] end
+			if withSecond and second then return who .. " " .. second end
+			return who
+		end
 		env.GetTime = function() return world.now end
 		env.UIParent = NewFrame(c.texts)
 		env.CreateFrame = function(_, frameName)
@@ -208,8 +225,11 @@ function Rig.NewWorld(corePath, options)
 		-- Other group members' names are secret in a dungeon fight, like the meter's.
 		env.UnitName = function(unit)
 			local who = UnitPlayer(unit)
-			if who and unit ~= "player" and world.combat and not opts.plainNames then return Rig.Secret(who) end
-			return who
+			local second = who and unit ~= "player" and surnames and surnames[who] or nil
+			if who and unit ~= "player" and world.combat and not opts.plainNames then
+				return Rig.Secret(who), second and Rig.Secret(second)
+			end
+			return who, second
 		end
 		env.UnitClass = function(unit)
 			local who = UnitPlayer(unit)
@@ -295,6 +315,7 @@ function Rig.NewWorld(corePath, options)
 		local function Row(c, rank, who, shownAs)
 			-- Party members' names come with their realm; the GUID gives the short name.
 			local shownName, guid = shownAs .. (opts.spaceRealm and " Realm" or "-Realm"), "Player-" .. shownAs
+			if opts.surnames then shownName = shownAs .. " " .. opts.surnames[shownAs] end
 			if opts.noNames then
 				shownName, guid = nil, nil
 			elseif hidden then

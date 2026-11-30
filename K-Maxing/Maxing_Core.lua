@@ -122,18 +122,97 @@ local function SendComm(message, target)
 	return result ~= false
 end
 
--- A player's name without the realm. Forever writes other realms' players as
--- "Name Realm" (with a space) as well as "Name-Realm", so cut at either.
-local function ShortName(fullName)
-	return fullName:match("^[^%- ]+") or fullName
+-----------------------------------------------------------------------
+-- Player names and surnames
+--
+-- Every Forever character has a surname ("Sabine Felfingers"). The game
+-- gives it to addons in the place where other WoW clients put the realm:
+--   UnitName(unit)               "Sabine", "Felfingers" (other players)
+--   UnitName("player")           "Kain" (your first name only)
+--   GetUnitName("player", true)  "Kain Mercer"
+--   addon message senders        "Sabine Felfingers-Unknown"
+--   guild roster                 "Sabine-Felfingers"
+-- The realm functions only give the server's internal name
+-- ("CAMWOWAU1Realm2PvP") or nothing, so that, "Unknown" and anything with a
+-- digit in it are never a surname. Names are shown as "Name Surname" (or
+-- "Name" when the surname isn't known), and two names are the same player
+-- when the first names match and, where both have one, the surnames too.
+-----------------------------------------------------------------------
+
+local function Readable(v)
+	return type(v) == "string" and not (issecretvalue and issecretvalue(v)) and v ~= ""
+end
+
+-- The server's internal name, squashed and in lower case ("camwowau1realm2pvp").
+local function ServerName()
+	local realmFuncs = { GetNormalizedRealmName, GetRealmName }
+	for i = 1, 2 do
+		local ok, realm = pcall(realmFuncs[i])
+		if ok and Readable(realm) then return (realm:gsub("[%s%-]", "")):lower() end
+	end
+end
+
+-- Whether the second half of a name is not a real surname.
+local function IsJunkSurname(word)
+	if not Readable(word) then return true end
+	local low = word:lower()
+	if low == "unknown" or word:find("%d") then return true end
+	return low == ServerName()
+end
+
+-- First letter up, the rest as written ("felfingers" -> "Felfingers").
+local function Capitalise(word)
+	local first = word:sub(1, 1)
+	if first:byte() < 128 then return first:upper() .. word:sub(2) end
+	return word
+end
+
+-- Any readable name, in any of the forms above, with UnitName's second
+-- return if there is one -> first name, surname (nil when there's no real
+-- surname). A SECRET name gives nil: it can't be read, only shown.
+local function ParseName(name, surname)
+	if not Readable(name) then return nil end
+	local words = {}
+	for word in name:gsub("%-", " "):gmatch("%S+") do words[#words + 1] = word end
+	if Readable(surname) then table.insert(words, 2, surname) end
+	if not words[1] then return nil end
+	for i = 2, #words do
+		if not IsJunkSurname(words[i]) then return words[1], Capitalise(words[i]) end
+	end
+	return words[1]
+end
+
+-- "Name Surname", or "Name" when there's no surname; nil when unreadable.
+local function DisplayName(name, surname)
+	local first, last = ParseName(name, surname)
+	if not first then return nil end
+	return last and (first .. " " .. last) or first
+end
+
+-- Your first name and, once the game has given it, your surname.
+local mySurname
+local function MyNames()
+	local me, second = UnitName("player")
+	if not Readable(me) then return nil end
+	if not mySurname then
+		local _, fromUnit = ParseName(me, second)
+		mySurname = fromUnit
+	end
+	if not mySurname and GetUnitName then
+		local ok, full = pcall(GetUnitName, "player", true)
+		local first, last = ParseName(ok and full or nil)
+		if first and first:lower() == me:lower() then mySurname = last end
+	end
+	return me, mySurname
 end
 
 -- Whether a readable name is our own character, in any of those forms. Our
 -- own party messages come back to us, and must never count as someone else.
-local function IsMe(name)
-	if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then return false end
-	local me = UnitName("player")
-	return me ~= nil and ShortName(name) == ShortName(me)
+local function IsMe(name, surname)
+	local first, last = ParseName(name, surname)
+	local me, mine = MyNames()
+	if not (first and me) or first:lower() ~= me:lower() then return false end
+	return not (last and mine) or last:lower() == mine:lower()
 end
 
 local function PlayerClass()
@@ -148,7 +227,7 @@ local function BroadcastPresence()
 	SendComm("USER:" .. (PlayerClass() or "?"))
 end
 
--- The rest of the group and their classes: { [name] = "ROGUE" }. Names are
+-- The rest of the group and their classes: { ["Name Surname"] = "ROGUE" }. Names are
 -- SECRET in a dungeon fight, so this keeps the last readable ones.
 local groupClasses = {}
 
@@ -157,12 +236,14 @@ local function RefreshGroupClasses()
 	for i = 1, 4 do
 		local unit = "party" .. i
 		if UnitExists and UnitExists(unit) then
-			local unitName = UnitName(unit)
+			local unitName, unitSurname = UnitName(unit)
 			local _, unitClass = UnitClass(unit)
 			local readable = type(unitName) == "string" and type(unitClass) == "string"
 				and not (issecretvalue and (issecretvalue(unitName) or issecretvalue(unitClass)))
 			if readable then
-				if not IsMe(unitName) then fresh[ShortName(unitName)] = unitClass end
+				if not IsMe(unitName, unitSurname) then
+					fresh[DisplayName(unitName, unitSurname) or unitName] = unitClass
+				end
 			else
 				complete = false
 			end
@@ -449,19 +530,19 @@ local function GetTopDamagePlayerName()
 	return topEntry.name, isLocal, topEntry.sourceGUID, class
 end
 
--- The name to show for a meter row, without the realm. Like the name itself,
--- it may be a SECRET string: the game will draw it, but we can't read it.
--- (UnitNameFromGUID takes the row's GUID even when that is secret too.)
--- This row is never us, so a readable answer that names us is wrong and
--- is dropped.
+-- The name to show for a meter row: "Name Surname" when readable. Like the
+-- name itself, it may be a SECRET string: the game will draw it, but we
+-- can't read it. (UnitNameFromGUID takes the row's GUID even when that is
+-- secret too.) This row is never us, so a readable answer that names us is
+-- wrong and is dropped.
 local function MeterDisplayName(name, guid)
 	if IsMe(name) then name = nil end
-	if type(name) == "string" and not (issecretvalue and issecretvalue(name)) then
-		return ShortName(name)
-	end
+	if Readable(name) then return DisplayName(name) end
 	if guid and UnitNameFromGUID then
-		local ok, shortName = pcall(UnitNameFromGUID, guid)
-		if ok and shortName and not IsMe(shortName) then return shortName end
+		local ok, guidName, guidSurname = pcall(UnitNameFromGUID, guid)
+		if ok and guidName and not IsMe(guidName, guidSurname) then
+			return DisplayName(guidName, guidSurname) or guidName
+		end
 	end
 	return name
 end
@@ -1372,7 +1453,7 @@ SlashCmdList["KMAX"] = function(msg)
 			fakeUserName, pendingFakeClaimAt = nil, nil
 			print("|cffff69b4K-Maxing:|r fake user off.")
 		else
-			fakeUserName = rest:match("^[^%s:]+")
+			fakeUserName = (rest:gsub(":", ""))
 			print("|cffff69b4K-Maxing:|r fake user |cffffffff" .. fakeUserName
 				.. "|r will claim #1 each time you lose it. |cffffffff/kmax fake off|r to stop.")
 		end
@@ -1471,13 +1552,13 @@ eventsFrame:SetScript("OnEvent", function(self, event, prefix, msg, channel, sen
 		-- PING/PONG: answered so 1.0.1 clients, which only name K-Maxing users,
 		-- still know we run it.
 		if IsMe(sender) then return end -- our own message, echoed back
-		local senderShort = ShortName(sender)
+		local senderName = DisplayName(sender) or sender
 		if msg == "PING" then
 			SendComm("PONG")
 			SendComm("USER:" .. (PlayerClass() or "?"))
 		elseif msg == "TOP" or msg:find("^TOP:") then
 			local ago = tonumber(msg:match("^TOP:([%d.]+)$")) or 0
-			OnTopClaim(senderShort, GetTime() - ago)
+			OnTopClaim(senderName, GetTime() - ago)
 		end
 	end
 end)

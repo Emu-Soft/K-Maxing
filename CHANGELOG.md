@@ -2,6 +2,12 @@
 
 Newest first. Each version has up to three sections: New, Changed, Fixed. The release button builds each GitHub release's description from this file.
 
+## 1.2.1
+
+### Fixed
+- Avada Balenciaga names the thief with their surname ("Sabine Felfingers has stolen your Balenciaga"), and never shows the server's name or "Unknown" in its place.
+- Two players who share a first name are no longer mixed up. K-Maxing now tells them apart by surname, so a groupmate with your first name isn't taken for you.
+
 ## 1.2.0
 
 ### New
