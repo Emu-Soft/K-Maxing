@@ -2,6 +2,11 @@
 
 Newest first. Each version has up to three sections: New, Changed, Fixed. The release button builds each GitHub release's description from this file.
 
+## Unreleased
+
+### New
+- K-Maxing now runs in raids too: the music, logo, timer and Avada Balenciaga work there as they do in 5-player dungeons. To keep it to dungeons, untick "Also run in raids" in the options or type `/kmax raids off`.
+
 ## 1.2.1
 
 ### Fixed

@@ -231,10 +231,20 @@ end
 -- SECRET in a dungeon fight, so this keeps the last readable ones.
 local groupClasses = {}
 
+-- The other group members' unit ids: "party1".."party4", or in a raid
+-- "raid1".."raid40" (which include us; IsMe leaves us out).
+local function GroupUnits()
+	if IsInRaid and IsInRaid() then
+		local units = {}
+		for i = 1, 40 do units[i] = "raid" .. i end
+		return units
+	end
+	return { "party1", "party2", "party3", "party4" }
+end
+
 local function RefreshGroupClasses()
 	local fresh, complete = {}, true
-	for i = 1, 4 do
-		local unit = "party" .. i
+	for _, unit in ipairs(GroupUnits()) do
 		if UnitExists and UnitExists(unit) then
 			local unitName, unitSurname = UnitName(unit)
 			local _, unitClass = UnitClass(unit)
@@ -548,7 +558,21 @@ local function MeterDisplayName(name, guid)
 end
 
 local combatStartTime = nil
-local inDungeon = false
+
+-- K-Maxing runs in 5-man dungeons and, unless turned off in the options
+-- (BalenciagaMaxingDB.raids == false), in raids too.
+local function RaidsOn()
+	return not (BalenciagaMaxingDB and BalenciagaMaxingDB.raids == false)
+end
+
+local function CountsHere(inInstance, instanceType)
+	if not inInstance then return false end
+	return instanceType == "party" or (instanceType == "raid" and RaidsOn())
+end
+
+local function InTrackedInstance()
+	return CountsHere(IsInInstance())
+end
 
 local function AmITopDamage()
 	if not (UnitAffectingCombat and UnitAffectingCombat("player")) then
@@ -948,6 +972,13 @@ unlockUIButton:SetSize(140, 22)
 unlockUIButton:SetPoint("TOP", 0, -370)
 unlockUIButton:SetText("Unlock Frames")
 
+local raidsCheckbox = CreateFrame("CheckButton", "BalenciagaRaidsCheckbox", optionsFrame, "UICheckButtonTemplate")
+raidsCheckbox:SetSize(24, 24)
+raidsCheckbox:SetPoint("TOPLEFT", 20, -405)
+local raidsLabel = optionsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+raidsLabel:SetPoint("LEFT", raidsCheckbox, "RIGHT", 4, 0)
+raidsLabel:SetText("Also run in raids")
+
 local optCloseButton = CreateFrame("Button", nil, optionsFrame, "UIPanelButtonTemplate")
 optCloseButton:SetSize(90, 22)
 optCloseButton:SetPoint("BOTTOM", 0, 16)
@@ -990,6 +1021,7 @@ local function OpenOptions()
 	local sScale = (BalenciagaMaxingDB and BalenciagaMaxingDB.stolenTextScale) or 1.0
 	timerScaleSlider:SetValue(tScale)
 	stolenTextScaleSlider:SetValue(sScale)
+	raidsCheckbox:SetChecked(RaidsOn())
 	
 	optionsFrame:Show()
 end
@@ -1388,6 +1420,17 @@ local function SetUnlockState(unlock)
 	end
 end
 
+local function SetRaidsOn(on)
+	if not BalenciagaMaxingDB then BalenciagaMaxingDB = {} end
+	BalenciagaMaxingDB.raids = on and true or false
+	raidsCheckbox:SetChecked(on)
+	print("|cffff69b4K-Maxing:|r raids " .. (on and "on" or "off") .. ".")
+end
+
+raidsCheckbox:SetScript("OnClick", function(self)
+	SetRaidsOn(self:GetChecked() and true or false)
+end)
+
 -- Wire GUI Buttons
 previewTimerButton:SetScript("OnClick", function()
 	testModeActive = true
@@ -1444,7 +1487,17 @@ SlashCmdList["KMAX"] = function(msg)
 				.. "|cffffffff/kmax lose off|r to stop.")
 		else
 			simulatedLoss = false
-			print("|cffff69b4K-Maxing:|r you need to be #1 first: get into a dungeon fight, then try again.")
+			print("|cffff69b4K-Maxing:|r you need to be #1 first: get into a dungeon or raid fight, then try again.")
+		end
+		return
+	end
+	if command:lower() == "raids" then
+		local choice = rest:lower()
+		if choice == "on" or choice == "off" then
+			SetRaidsOn(choice == "on")
+		else
+			print("|cffff69b4K-Maxing:|r raids are " .. (RaidsOn() and "on" or "off")
+				.. ". |cffffffff/kmax raids on|r or |cffffffff/kmax raids off|r to change.")
 		end
 		return
 	end
@@ -1528,8 +1581,6 @@ eventsFrame:SetScript("OnEvent", function(self, event, prefix, msg, channel, sen
 		combatStartTime = nil
 		RefreshGroupClasses()
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		local inInstance, instanceType = IsInInstance()
-		inDungeon = inInstance and instanceType == "party"
 		pendingSteal = nil
 		RefreshGroupClasses()
 
@@ -1563,11 +1614,6 @@ eventsFrame:SetScript("OnEvent", function(self, event, prefix, msg, channel, sen
 	end
 end)
 
-do
-	local inInstance, instanceType = IsInInstance()
-	inDungeon = inInstance and instanceType == "party"
-end
-
 local ticker = CreateFrame("Frame")
 ticker:SetScript("OnUpdate", function(self, elapsed)
 	pollTimer = pollTimer + elapsed
@@ -1579,7 +1625,7 @@ ticker:SetScript("OnUpdate", function(self, elapsed)
 	if pendingClaimAt then SendPendingClaim() end
 	if pendingFakeClaimAt and fakeUserName then SendPendingFakeClaim() end
 
-	if not inDungeon then
+	if not InTrackedInstance() then
 		wasPollTop = false
 		if isCurrentlyTop then OnLostTop(nil) end
 		return
@@ -1638,8 +1684,9 @@ local function RunMeterDiagnostic()
 
 	-- 1. The conditions the poll loop checks before it even looks.
 	local inInstance, instanceType = IsInInstance()
-	DiagPrint(string.format("instance: %s, type: %s -> counts as party dungeon: %s (the addon only checks inside one)",
-		tostring(inInstance), tostring(instanceType), tostring(inInstance and instanceType == "party")))
+	DiagPrint(string.format("instance: %s, type: %s -> K-Maxing runs here: %s (dungeons, and raids when on: %s)",
+		tostring(inInstance), tostring(instanceType), tostring(CountsHere(inInstance, instanceType)),
+		RaidsOn() and "on" or "off"))
 	DiagPrint("in combat (UnitAffectingCombat): " .. DiagState(UnitAffectingCombat and UnitAffectingCombat("player")))
 
 	-- 2. The API itself, and every function it offers.

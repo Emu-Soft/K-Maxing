@@ -36,6 +36,9 @@
 --                  Damage Done on this fight, open). Its rows follow
 --                  world:SetDetailsTop(name), else they're the game's rows.
 --                  broken = true: reading the window errors.
+--   instance       where the group is: "party" (a 5-man dungeon, the
+--                  default), "raid" (a raid: IsInRaid() is true and group
+--                  members are "raid1".."raidN", us included) or "none".
 --
 -- Group: every client is in the party, plus players added with
 -- world:AddPlayer(name, class) who don't run K-Maxing. Classes default to
@@ -209,10 +212,14 @@ function Rig.NewWorld(corePath, options)
 		env.SlashCmdList = {}
 		env.Enum = { SendAddonMessageResult = SEND_RESULT }
 		env.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
-		-- "partyN" is the Nth other group member.
+		-- "partyN" is the Nth other group member; in a raid (instance = "raid")
+		-- "raidN" is the Nth group member, ourselves included.
+		local inRaid = opts.instance == "raid"
 		local function UnitPlayer(unit)
 			if unit == "player" then return name end
-			local n = tonumber(unit:match("^party(%d)$") or "")
+			local r = inRaid and tonumber(unit:match("^raid(%d+)$") or "")
+			if r then return world.party[r] end
+			local n = not inRaid and tonumber(unit:match("^party(%d)$") or "")
 			if not n then return nil end
 			for _, other in ipairs(world.party) do
 				if other ~= name then
@@ -236,8 +243,11 @@ function Rig.NewWorld(corePath, options)
 			if who then return world.classOf[who], world.classOf[who] end
 		end
 		env.UnitAffectingCombat = function() return world.combat end
-		env.IsInInstance = function() return true, "party" end
-		env.IsInRaid = function() return false end
+		env.IsInInstance = function()
+			if opts.instance == "none" then return false, "none" end
+			return true, opts.instance or "party"
+		end
+		env.IsInRaid = function() return inRaid end
 		env.IsInGroup = function() return not opts.solo end
 		env.C_ChatInfo = {
 			RegisterAddonMessagePrefix = function() end,
